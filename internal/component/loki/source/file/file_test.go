@@ -1036,6 +1036,9 @@ func TestRestart(t *testing.T) {
 		skip string
 		// initial is the file content before the first run.
 		initial string
+		// wantFirst is the lines expected from the first run with tail_from_end disabled.
+		// With it enabled the first run reads nothing.
+		wantFirst []string
 		// whileStopped changes the file between the two runs and returns the file to write to.
 		whileStopped func(t *testing.T, f *os.File, path string) *os.File
 		// want is the lines expected from the second run.
@@ -1044,8 +1047,8 @@ func TestRestart(t *testing.T) {
 
 	tests := []testCase{
 		{
-			name:    "appended",
-			initial: "old line\n",
+			name:    "empty file appended",
+			initial: "",
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				_, err := f.WriteString("while stopped\n")
 				require.NoError(t, err)
@@ -1054,8 +1057,20 @@ func TestRestart(t *testing.T) {
 			want: []string{"while stopped", "after"},
 		},
 		{
-			name:    "partial line completed",
-			initial: "old line\npar",
+			name:      "appended",
+			initial:   "old line\n",
+			wantFirst: []string{"old line"},
+			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
+				_, err := f.WriteString("while stopped\n")
+				require.NoError(t, err)
+				return f
+			},
+			want: []string{"while stopped", "after"},
+		},
+		{
+			name:      "partial line completed",
+			initial:   "old line\npar",
+			wantFirst: []string{"old line"},
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				_, err := f.WriteString("tial\n")
 				require.NoError(t, err)
@@ -1064,8 +1079,9 @@ func TestRestart(t *testing.T) {
 			want: []string{"partial", "after"},
 		},
 		{
-			name:    "truncated to smaller",
-			initial: "old line\n",
+			name:      "truncated to smaller",
+			initial:   "old line\n",
+			wantFirst: []string{"old line"},
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				require.NoError(t, f.Truncate(0))
 				_, err := f.WriteString("new\n")
@@ -1075,8 +1091,9 @@ func TestRestart(t *testing.T) {
 			want: []string{"new", "after"},
 		},
 		{
-			name:    "rotated to smaller",
-			initial: "old line\n",
+			name:      "rotated to smaller",
+			initial:   "old line\n",
+			wantFirst: []string{"old line"},
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				require.NoError(t, f.Close())
 				require.NoError(t, os.Rename(path, path+".1"))
@@ -1089,9 +1106,10 @@ func TestRestart(t *testing.T) {
 			want: []string{"new", "after"},
 		},
 		{
-			name:    "truncated to larger",
-			skip:    "truncation can't be detected on restart once the file is larger than the stored offset, see https://github.com/grafana/alloy/issues/5367",
-			initial: "old line\n",
+			name:      "truncated to larger",
+			skip:      "truncation can't be detected on restart once the file is larger than the stored offset, see https://github.com/grafana/alloy/issues/5367",
+			initial:   "old line\n",
+			wantFirst: []string{"old line"},
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				require.NoError(t, f.Truncate(0))
 				_, err := f.WriteString("new line that is longer\n")
@@ -1101,9 +1119,10 @@ func TestRestart(t *testing.T) {
 			want: []string{"new line that is longer", "after"},
 		},
 		{
-			name:    "rotated to larger",
-			skip:    "a different file at the path can't be detected on restart, see https://github.com/grafana/alloy/issues/5367",
-			initial: "old line\n",
+			name:      "rotated to larger",
+			skip:      "a different file at the path can't be detected on restart, see https://github.com/grafana/alloy/issues/5367",
+			initial:   "old line\n",
+			wantFirst: []string{"old line"},
 			whileStopped: func(t *testing.T, f *os.File, path string) *os.File {
 				require.NoError(t, f.Close())
 				require.NoError(t, os.Rename(path, path+".1"))
@@ -1124,7 +1143,7 @@ func TestRestart(t *testing.T) {
 			}
 
 			runTailFromEndTests(t, func(t *testing.T, env lokitest.Env, tailFromEnd bool) {
-				wantFirst := []string{"old line"}
+				wantFirst := tt.wantFirst
 				if tailFromEnd {
 					wantFirst = nil
 				}
